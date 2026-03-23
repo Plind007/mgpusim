@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"github.com/sarchlab/akita/v4/mem/cache/writeback"
-	"github.com/sarchlab/akita/v4/mem/cache/writethrough" // [新增] 引入 writethrough 缓存组件
 	"github.com/sarchlab/mgpusim/v4/amd/timing/mem/simplebankedmemory"
 	"github.com/sarchlab/akita/v4/mem/mem"
 	"github.com/sarchlab/akita/v4/mem/vm/mmu"
@@ -41,7 +40,6 @@ type Builder struct {
 	numCUPerShaderArray            int
 	numShaderArray                 int
 	l2CacheSize                    uint64
-	l3CacheSize                    uint64 // [新增] L3 缓存大小属性
 	l2BankLatency                  int
 	numMemoryBank                  int
 	log2CacheLineSize              uint64
@@ -60,12 +58,10 @@ type Builder struct {
 	dmaEngine          *cp.DMAEngine
 	sas                []*sim.Domain
 	l2Caches           []*writeback.Comp
-	l3Caches           []*writethrough.Comp // [新增] L3 缓存组件列表
 	l2TLBs             []*tlb.Comp
 	drams              []sim.Component
 	internalConn       *directconnection.Comp
-	l2ToL3Connection   *directconnection.Comp // [新增] L2 到 L3 的连接
-	l3ToDramConnection *directconnection.Comp // [修改] L3 到 DRAM 的连接（替换原 L2ToDram）
+	l2ToDramConnection *directconnection.Comp
 	l1AddressMapper    *mem.InterleavedAddressPortMapper
 	l1TLBAddressMapper *mem.SinglePortMapper
 	pmcAddressMapper   mem.AddressToPortMapper
@@ -77,9 +73,8 @@ func MakeBuilder() Builder {
 		freq:                           1700 * sim.MHz,    // 1.70 GHz (MI300A effective clock)
 		numCUPerShaderArray:            NumCUPerShaderArray,
 		numShaderArray:                 NumShaderArray,
-		l2CacheSize:                    32 * mem.MB,       // 32 MB L2 cache
-		l3CacheSize:                    256 * mem.MB,      // [新增] 配置 256 MB L3 缓存
-		l2BankLatency:                  14,                // L2 bank latency in cycles
+		l2CacheSize:                    32 * mem.MB,    // 32 MB L2 cache
+		l2BankLatency:                  14,            // L2 bank latency in cycles (MI300A L2 access ~5ns incl overhead)
 		numMemoryBank:                  16,
 		log2CacheLineSize:              6,
 		log2PageSize:                   12,
@@ -150,12 +145,6 @@ func (b Builder) WithL2CacheSize(size uint64) Builder {
 	return b
 }
 
-// WithL3CacheSize sets the size of the L3 cache. [新增]
-func (b Builder) WithL3CacheSize(size uint64) Builder {
-	b.l3CacheSize = size
-	return b
-}
-
 // WithL2BankLatency sets the L2 cache bank latency in cycles.
 func (b Builder) WithL2BankLatency(latency int) Builder {
 	b.l2BankLatency = latency
@@ -212,16 +201,12 @@ func (b Builder) Build(name string) *sim.Domain {
 
 	b.buildSAs()
 	b.buildDRAMControllers()
-	
-	b.buildL3Caches() // [新增] 先构建 L3 缓存
-	b.buildL2Caches() // 然后构建 L2 缓存
-	
+	b.buildL2Caches()
 	b.buildCP()
 	b.buildL2TLB()
 
 	b.connectCP()
-	b.connectL3AndDRAM() // [修改] 连接 L3 和 DRAM
-	b.connectL2ToL3()    // [新增] 连接 L2 和 L3
+	b.connectL2AndDRAM()
 	b.connectL1ToL2()
 	b.connectL1TLBToL2TLB()
 
@@ -301,48 +286,34 @@ func (b *Builder) connectL1ToL2() {
 	}
 }
 
-// [新增] 将 L2 的底部连接到 L3 的顶部
-func (b *Builder) connectL2ToL3() {
-	b.l2ToL3Connection = directconnection.MakeBuilder().
+func (b *Builder) connectL2AndDRAM() {
+	b.l2ToDramConnection = directconnection.MakeBuilder().
 		WithEngine(b.simulation.GetEngine()).
 		WithFreq(b.freq).
-		Build(b.name + ".L2ToL3")
-	b.simulation.RegisterComponent(b.l2ToL3Connection)
-
-	for i, l3 := range b.l3Caches {
-		b.l2ToL3Connection.PlugIn(l3.GetPortByName("Top"))
-
-		l2 := b.l2Caches[i]
-		b.l2ToL3Connection.PlugIn(l2.GetPortByName("Bottom"))
-	}
-}
-
-// [修改] 原为 connectL2AndDRAM，现改为连接 L3 和 DRAM 以及其他内存组件
-func (b *Builder) connectL3AndDRAM() {
-	b.l3ToDramConnection = directconnection.MakeBuilder().
-		WithEngine(b.simulation.GetEngine()).
-		WithFreq(b.freq).
-		Build(b.name + ".L3ToDRAM")
-	b.simulation.RegisterComponent(b.l3ToDramConnection)
+		Build(b.name + ".L2ToDRAM")
+	b.simulation.RegisterComponent(b.l2ToDramConnection)
 
 	lowModuleFinder := mem.NewInterleavedAddressPortMapper(
 		1 << b.log2MemoryBankInterleavingSize)
 
-	for _, l3 := range b.l3Caches {
-		b.l3ToDramConnection.PlugIn(l3.GetPortByName("Bottom"))
+	for i, l2 := range b.l2Caches {
+		b.l2ToDramConnection.PlugIn(l2.GetPortByName("Bottom"))
+		l2.SetAddressToPortMapper(&mem.SinglePortMapper{
+			Port: b.drams[i].GetPortByName("Top").AsRemote(),
+		})
 	}
 
 	for _, dram := range b.drams {
-		b.l3ToDramConnection.PlugIn(dram.GetPortByName("Top"))
+		b.l2ToDramConnection.PlugIn(dram.GetPortByName("Top"))
 		lowModuleFinder.LowModules = append(lowModuleFinder.LowModules,
 			dram.GetPortByName("Top").AsRemote())
 	}
 
 	b.dmaEngine.SetLocalDataSource(lowModuleFinder)
-	b.l3ToDramConnection.PlugIn(b.dmaEngine.ToMem)
+	b.l2ToDramConnection.PlugIn(b.dmaEngine.ToMem)
 
 	b.pmc.MemCtrlFinder = lowModuleFinder
-	b.l3ToDramConnection.PlugIn(
+	b.l2ToDramConnection.PlugIn(
 		b.pmc.GetPortByName("LocalMem"))
 }
 
@@ -486,13 +457,6 @@ func (b *Builder) connectCPWithCaches() {
 		b.cp.L2Caches = append(b.cp.L2Caches, ctrlPort)
 		b.internalConn.PlugIn(ctrlPort)
 	}
-
-	// [新增] 确保 CommandProcessor 能够发送控制信号给 L3 进行刷新
-	for _, c := range b.l3Caches {
-		ctrlPort := c.GetPortByName("Control")
-		b.cp.L2Caches = append(b.cp.L2Caches, ctrlPort)
-		b.internalConn.PlugIn(ctrlPort)
-	}
 }
 
 func (b *Builder) buildSAs() {
@@ -532,37 +496,6 @@ func (b *Builder) buildSAs() {
 	}
 }
 
-// [新增] 构建 Writethrough L3 Caches
-func (b *Builder) buildL3Caches() {
-	byteSize := b.l3CacheSize / uint64(b.numMemoryBank)
-	
-	l3Builder := writethrough.MakeBuilder().
-		WithEngine(b.simulation.GetEngine()).
-		WithFreq(b.freq).
-		WithLog2BlockSize(b.log2CacheLineSize).
-		WithWayAssociativity(16).
-		WithTotalByteSize(byteSize).
-		WithNumMSHREntry(512).
-		WithNumReqsPerCycle(64).     
-		WithBankLatency(40)          
-
-	for i := 0; i < b.numMemoryBank; i++ {
-		cacheName := fmt.Sprintf("%s.L3Cache[%d]", b.name, i)
-		
-		// 将 L3 缓存的下一级设置为对应的 DRAM
-		mapper := &mem.SinglePortMapper{
-			Port: b.drams[i].GetPortByName("Top").AsRemote(),
-		}
-
-		l3 := l3Builder.
-			WithAddressToPortMapper(mapper).
-			Build(cacheName)
-
-		b.simulation.RegisterComponent(l3)
-		b.l3Caches = append(b.l3Caches, l3)
-	}
-}
-
 func (b *Builder) buildL2Caches() {
 	byteSize := b.l2CacheSize / uint64(b.numMemoryBank)
 	l2Builder := writeback.MakeBuilder().
@@ -580,17 +513,12 @@ func (b *Builder) buildL2Caches() {
 
 	for i := 0; i < b.numMemoryBank; i++ {
 		cacheName := fmt.Sprintf("%s.L2Cache[%d]", b.name, i)
-		
-		// [修改] 关键变更：L2 的下一层不再是 DRAM，而是 L3
-		mapper := &mem.SinglePortMapper{
-			Port: b.l3Caches[i].GetPortByName("Top").AsRemote(),
-		}
-
 		l2 := l2Builder.WithInterleaving(
 			1<<(b.log2MemoryBankInterleavingSize-b.log2CacheLineSize),
 			b.numMemoryBank,
 			i).
-			WithAddressToPortMapper(mapper). // 使用 mapper 注册远程端口
+			WithAddressMapperType("single").
+			WithRemotePorts(b.drams[i].GetPortByName("Top").AsRemote()).
 			Build(cacheName)
 
 		b.simulation.RegisterComponent(l2)
