@@ -73,7 +73,7 @@ func MakeBuilder() Builder {
 		freq:                           1700 * sim.MHz,    // 1.70 GHz (MI300A effective clock)
 		numCUPerShaderArray:            NumCUPerShaderArray,
 		numShaderArray:                 NumShaderArray,
-		l2CacheSize:                    32 * mem.MB,    // 32 MB L2 cache
+		l2CacheSize:                    32 * mem.KB,    // 32 MB L2 cache
 		l2BankLatency:                  14,            // L2 bank latency in cycles (MI300A L2 access ~5ns incl overhead)
 		numMemoryBank:                  16,
 		log2CacheLineSize:              6,

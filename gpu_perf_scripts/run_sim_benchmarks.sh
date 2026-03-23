@@ -81,7 +81,7 @@ trap 'rm -rf "${WORK_DIR}"' EXIT
 # ---------------------------------------------------------------------------
 # Common flags for all timing runs
 # ---------------------------------------------------------------------------
-COMMON_FLAGS="-timing -arch cdna3 -gpu mi300a -disable-rtm"
+COMMON_FLAGS="-timing -arch cdna3 -gpu mi300a -disable-rtm -unified-gpus=1,2,3,4 -verify"
 
 # ---------------------------------------------------------------------------
 # Counters
@@ -255,7 +255,7 @@ echo "=== Building benchmarks ==="
 #   fir               - MMU page fault at all sizes
 #   matrixtranspose   - produces empty metrics
 #   simpleconvolution - extremely slow (>120s for 128x128)
-BENCHMARKS_TO_BUILD=(
+BENCHMARKS_TO_BUILD=( 
     vectoradd
     relu
     nbody
