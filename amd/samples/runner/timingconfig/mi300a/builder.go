@@ -543,7 +543,7 @@ func (b *Builder) buildDRAMControllers() {
 			WithBankPipelineDepth(5).
 			WithStageLatency(1).
 			WithRowBufferSizeLog2(11).
-			WithRowMissDelay(70).
+			WithRowMissDelay(52).
 			WithLog2InterleaveSize(6).
 			WithTopPortBufferSize(1024).
 			WithPostPipelineBufferSize(128).
