@@ -17,8 +17,7 @@ DOCKER_RUN = docker run --rm --platform linux/amd64 -v $(PWD):/work -w /work $(D
 all: $(HSACO)
 
 $(HSACO): $(SRC)
-	$(DOCKER_RUN) hipcc --save-temps -c --offload-arch=$(GPU_TARGET) $<
-	cp $(GPU_OBJ) $(HSACO)
+	$(DOCKER_RUN) hipcc -O3 --offload-arch=$(GPU_TARGET) --genco $< -o $(HSACO)
 
 regen-disasm: $(HSACO)
 	$(DOCKER_RUN) /opt/rocm/llvm/bin/llvm-objdump --disassemble --mcpu=$(GPU_TARGET) $(HSACO) > $(DISASM)

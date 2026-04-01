@@ -1,22 +1,32 @@
 name: Build CDNA3 HSACO
-on: 
+
+# 触发条件：当你推送到 main 分支，或者手动点击运行按钮时触发
+on:
   push:
-    paths:
-      - 'amd/benchmarks/dnn/layer_benchmarks/rmsnorm/native/**'
-  workflow_dispatch: # 允许手动点击触发
+    branches:
+      - main
+      - feature/* # 如果你在其他分支，可以匹配这个规则
+  workflow_dispatch: 
 
 jobs:
-  build:
+  build-kernels:
     runs-on: ubuntu-latest
+
     steps:
-      - name: Checkout Code
+      # 1. 拉取你的代码
+      - name: Checkout repository
         uses: actions/checkout@v4
 
+      # 2. 使用 AMD 官方的 Docker 镜像进行编译
       - name: Compile HIP to HSACO using Cloud Docker
-        # 挂载当前目录到云端的 ROCm 容器中进行编译
         run: |
-          docker run --rm -v ${{ github.workspace }}:/work -w /work/amd/benchmarks/dnn/layer_benchmarks/rmsnorm/native rocm/dev-ubuntu-24.04:7.1.1 hipcc -O3 --offload-arch=gfx942 -c rmsnorm.cpp -o ../kernels_gfx942.hsaco
+          docker run --rm \
+            -v ${{ github.workspace }}:/work \
+            -w /work/amd/benchmarks/dnn/layer_benchmarks/rmsnorm/native \
+            rocm/dev-ubuntu-24.04:7.1.1 \
+            hipcc -O3 --offload-arch=gfx942 --genco rmsnorm.cpp -o ../kernels_gfx942.hsaco
 
+      # 3. 将编译好的文件作为 Artifact 上传，供你下载
       - name: Upload HSACO Artifact
         uses: actions/upload-artifact@v4
         with:
