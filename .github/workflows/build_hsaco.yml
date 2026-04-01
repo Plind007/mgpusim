@@ -1,0 +1,24 @@
+name: Build CDNA3 HSACO
+on: 
+  push:
+    paths:
+      - 'amd/benchmarks/dnn/layer_benchmarks/rmsnorm/native/**'
+  workflow_dispatch: # 允许手动点击触发
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Compile HIP to HSACO using Cloud Docker
+        # 挂载当前目录到云端的 ROCm 容器中进行编译
+        run: |
+          docker run --rm -v ${{ github.workspace }}:/work -w /work/amd/benchmarks/dnn/layer_benchmarks/rmsnorm/native rocm/dev-ubuntu-24.04:7.1.1 hipcc -O3 --offload-arch=gfx942 -c rmsnorm.cpp -o ../kernels_gfx942.hsaco
+
+      - name: Upload HSACO Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: compiled-gfx942-hsaco
+          path: amd/benchmarks/dnn/layer_benchmarks/rmsnorm/kernels_gfx942.hsaco
